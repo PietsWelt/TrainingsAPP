@@ -667,18 +667,26 @@ const hasPace = (steps: Step[] | undefined): boolean => !!steps?.some((s) => (s.
 /**
  * Erstellt alle Einheiten ab morgen bis zum Renntag.
  * `today` als YYYY-MM-DD, `newId` liefert eindeutige IDs.
+ * `planStart`: erster Tag eines schon laufenden Plans. Dann gelten die Phasen (Grundlage, Aufbau, Spitze,
+ * Tapering) und Wochennummern ab diesem Tag, und neu geplant wird nur der Rest. Sonst würde jedes
+ * Neuplanen die Grundlage wieder bei heute beginnen und den ganzen Plan nach hinten schieben.
+ * Umfang und Tempos starten trotzdem bei deinem heutigen Stand.
  */
-export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, newId: () => string): PlanWorkout[] {
+export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, newId: () => string, planStart?: string): PlanWorkout[] {
   const start = addDays(today, 1)
   if (event.date < start) return []
-  const firstMonday = mondayOf(start)
   const raceMonday = mondayOf(event.date)
+  const firstMonday = planStart && planStart < start ? mondayOf(planStart) : mondayOf(start)
   const weeks = daysBetween(firstMonday, raceMonday) / 7 + 1
+  // Wochen des Plans, die schon vorbei sind (bzw. vor morgen beginnen): nicht neu erzeugen.
+  const skip = Math.min(weeks - 1, daysBetween(firstMonday, mondayOf(start)) / 7)
   const tri = isTri(event.type)
   const spec = tri ? TRI[event.type as TriEventType] : RUN[event.type as RunEventType]
-  const phases = phasesFor(weeks, spec.taper)
+  const allPhases = phasesFor(weeks, spec.taper)
+  const phases = allPhases.slice(skip)
   const anchor = tri ? null : fitness.threshold
-  const pacesAt = paceSchedule(event.type, event.goal_time_s, anchor?.pace, phases.filter((p) => p !== 'taper').length)
+  const pacesFrom = paceSchedule(event.type, event.goal_time_s, anchor?.pace, phases.filter((p) => p !== 'taper').length)
+  const pacesAt = (w: number) => pacesFrom(w - skip)
   const dpw = Math.min(7, Math.max(3, event.days_per_week))
 
   let volumes: number[]
@@ -693,7 +701,7 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
     const current = fitness.weeklyRunKm
     const from = current > 0 ? Math.max(current, Math.min(s.minKm, current * 1.15)) : s.minKm
     // Spitzenumfang nach Zeit begrenzen: Wer langsamer läuft, braucht für dieselben km mehr Stunden.
-    const peak = peakKm(event.type as RunEventType, pacesAt(0))
+    const peak = peakKm(event.type as RunEventType, pacesFrom(0))
     volumes = volumesFor(phases, Math.min(peak * 0.75, from), peak)
   }
   // Langer Lauf höchstens 10 % länger als dein bisher längster der letzten 30 Tage bzw. des Plans
@@ -714,8 +722,9 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
 
   let pw = 0
   for (let w = 0; w < weeks; w++) {
-    const phase = phases[w]
-    pw = w > 0 && phases[w - 1] === phase ? pw + 1 : 0
+    const phase = allPhases[w]
+    pw = w > 0 && allPhases[w - 1] === phase ? pw + 1 : 0
+    if (w < skip) continue
     const monday = addDays(firstMonday, w * 7)
 
     if (w === weeks - 1) {
@@ -726,12 +735,12 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
     if (tri) {
       let layout = rotate(TRI_TEMPLATES[dpw], 5, event.long_day)
       if (!layout.some(([day, role]) => day === SWIM_DAY && role === 'S')) layout = keepFridayEasy(layout, ['RQ', 'BQ'], ['BL', 'RL'])
-      const drafts = triWeek(event.type as TriEventType, phase, pw, volumes[w], layout.map(([, r]) => r))
+      const drafts = triWeek(event.type as TriEventType, phase, pw, volumes[w - skip], layout.map(([, r]) => r))
       for (const [day, role] of layout) push(addDays(monday, day), w + 1, phase, drafts.get(role)!)
       if (!layout.some(([day, role]) => day === SWIM_DAY && role === 'S')) push(addDays(monday, SWIM_DAY), w + 1, phase, optionalSwim(phase))
     } else {
       const layout = keepFridayEasy(rotate(RUN_TEMPLATES[dpw], 6, event.long_day), ['Q1', 'Q2'], ['L'])
-      const drafts = runWeek(event.type as RunEventType, phase, pw, volumes[w], layout.map(([, r]) => r), pacesAt(w), longest > 0 ? longest * 1.1 : Infinity, fitness.aetHr)
+      const drafts = runWeek(event.type as RunEventType, phase, pw, volumes[w - skip], layout.map(([, r]) => r), pacesAt(w), longest > 0 ? longest * 1.1 : Infinity, fitness.aetHr)
       if (layout.some(([, r]) => r === 'L')) longest = Math.max(longest, drafts.get('L')!.distance_km ?? 0)
       for (const [day, role] of layout) push(addDays(monday, day), w + 1, phase, drafts.get(role)!)
       push(addDays(monday, SWIM_DAY), w + 1, phase, optionalSwim(phase))

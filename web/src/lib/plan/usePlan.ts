@@ -11,7 +11,7 @@ import { toast } from '../toast'
 import { addDays, localToday } from './dates'
 import { fitnessFrom } from './fitness'
 import { addFridaySwims, moveHardFromFriday } from './fridaySwim'
-import { generateAll } from './multi'
+import { generateAll, planStarts, restartedPlans } from './multi'
 import { deload, longRunGuard, overloadCheck } from './overload'
 import { swapWorkouts } from './swap'
 import { addToList, appState, getState, setState } from '../appState'
@@ -90,9 +90,22 @@ export function usePlan(
     if (!activities) return
     try {
       // Erst den geteilten Stand abwarten: sonst setzt ein Gerät Haken wieder, die ein anderes entfernt hat.
-      const [ev, ws] = await Promise.all([planStore.listEvents(), planStore.listWorkouts(), appState.ready()])
+      const [ev, ws0] = await Promise.all([planStore.listEvents(), planStore.listWorkouts(), appState.ready()])
+      let ws = ws0
       const today = day
       const hour = new Date().getHours()
+      // Einmalig: Pläne, die beim Neuplanen mit der Grundlage wieder bei heute begonnen haben, auf ihre
+      // ursprünglichen Phasen zurücksetzen (früher hat jedes Neuplanen den Plan so nach hinten geschoben).
+      if (live && !getState<boolean>('plan.phases.repaired', false)) {
+        void setState('plan.phases.repaired', true)
+        if (restartedPlans(ws, ev, today).length) {
+          const tomorrow = addDays(today, 1)
+          const plan = generateAll(ev, fitnessFrom(activities, today, records, lactate), today, () => crypto.randomUUID(), planStarts(ws))
+          for (const e of ev.filter((x) => x.date >= tomorrow)) await planStore.replaceFrom(e.id, tomorrow, plan.filter((w) => w.event_id === e.id))
+          ws = await planStore.listWorkouts()
+          toast('Plan angepasst: Grundlage, Aufbau und Spitze liegen wieder dort, wo sie ursprünglich geplant waren.')
+        }
+      }
       // Ein anderes Gerät hat für diesen Stand schon nachgeholt und geschützt: dann nicht noch einmal (und keine doppelten Meldungen).
       const maintain = live && !alreadyMaintained(getState<Maintained | null>('plan.maintained', null), today, syncId, hour)
       const released = new Set(readReleased())
@@ -100,7 +113,7 @@ export function usePlan(
       const done = autoComplete(ws, usable, today)
       const fitness = fitnessFrom(activities, today, records, lactate)
       // Ablauf für die Uhr bei älteren Plänen nachtragen (Plan ab heute neu berechnen, nur Abläufe übernehmen).
-      const fresh = hasColumn('steps') && needsSteps(ws, today) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID()) : []
+      const fresh = hasColumn('steps') && needsSteps(ws, today) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID(), planStarts(ws)) : []
       const filled = hasColumn('steps')
         ? ev
             .filter((e) => e.date >= today)
@@ -157,7 +170,7 @@ export function usePlan(
       // Fälschlich erkannte Pause (alter Gerätespeicher) rückgängig machen. Läuft auf frischen Daten immer, nicht nur einmal pro Halbtag.
       let undo: PlanWorkout[] = []
       if (live && current.some((w) => w.status === 'planned' && w.date >= today && w.title.includes(REENTRY))) {
-        const base = current.some((w) => w.title.includes(REENTRY) && !w.original) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID()) : []
+        const base = current.some((w) => w.title.includes(REENTRY) && !w.original) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID(), planStarts(current)) : []
         const un = undoReentry(current, activities, today, base)
         current = current.map((w) => un.changed.find((c) => c.id === w.id) ?? w)
         undo = un.changed
@@ -199,7 +212,9 @@ export function usePlan(
   async function replanAll(list: RaceEvent[]) {
     const today = localToday()
     const tomorrow = addDays(today, 1)
-    const plan = generateAll(list, fitnessFrom(activities ?? [], today, records, lactate), today, () => crypto.randomUUID())
+    // Phasen und Wochennummern laufen weiter, statt mit der Grundlage wieder bei heute zu beginnen.
+    const starts = planStarts(await planStore.listWorkouts())
+    const plan = generateAll(list, fitnessFrom(activities ?? [], today, records, lactate), today, () => crypto.randomUUID(), starts)
     for (const e of list.filter((x) => x.date >= tomorrow)) await planStore.replaceFrom(e.id, tomorrow, plan.filter((w) => w.event_id === e.id))
   }
 
