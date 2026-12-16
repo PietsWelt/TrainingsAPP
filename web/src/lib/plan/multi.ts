@@ -7,7 +7,7 @@
 import { scaleWorkout, snapshot } from './adapt'
 import { addDays, daysBetween, mondayOf } from './dates'
 import { fmtDuration, generatePlan, raceDistanceKm } from './generate'
-import { eventTypeLabel, isOptional, isTri, type EventType, type Fitness, type PlanWorkout, type RaceEvent } from './types'
+import { eventTypeLabel, isOptional, isTri, type EventType, type Fitness, type PlanBreak, type PlanWorkout, type RaceEvent } from './types'
 
 /** Wie anspruchsvoll eine Renndistanz ist; entscheidet bei Nebenrennen, welches mehr zählt. */
 const DEMAND: Record<EventType, number> = { '5k': 1, '10k': 2, tri_sprint: 2, half: 3, tri_olympic: 3, marathon: 4, tri_70_3: 4, tri_ironman: 5 }
@@ -227,7 +227,7 @@ export function insertRace(host: PlanWorkout[], e: RaceEvent, warnings: string[]
  * `starts`: erster Tag des bestehenden Plans je Rennen (siehe `planStarts`), damit Neuplanen die Phasen
  * nicht wieder bei heute beginnt.
  */
-export function generateAll(events: RaceEvent[], fitness: Fitness, today: string, newId: () => string, starts: Map<string, string> = new Map()): PlanWorkout[] {
+export function generateAll(events: RaceEvent[], fitness: Fitness, today: string, newId: () => string, starts: Map<string, string> = new Map(), breaks: PlanBreak[] = []): PlanWorkout[] {
   const arr = arrange(events, today)
   const upcoming = events.filter((e) => arr.roles.has(e.id)).sort((a, b) => a.date.localeCompare(b.date))
   const plans = new Map<string, PlanWorkout[]>()
@@ -237,7 +237,7 @@ export function generateAll(events: RaceEvent[], fitness: Fitness, today: string
     if (role.kind === 'inside') continue
     const prev = role.kind === 'own' && role.after ? events.find((x) => x.id === role.after) : undefined
     const fit = prev && plans.has(prev.id) ? fitnessFromPlan(plans.get(prev.id)!, prev.date, fitness) : fitness
-    plans.set(e.id, generatePlan(e, fit, addDays(role.from, -1), newId, starts.get(e.id)))
+    plans.set(e.id, generatePlan(e, fit, addDays(role.from, -1), newId, starts.get(e.id), breaks))
   }
   // Nebenrennen einbauen, wichtigere zuerst (sie bekommen ihre Entlastung vollständig).
   const inside = upcoming.filter((e) => arr.roles.get(e.id)!.kind === 'inside').sort((a, b) => arr.roles.get(a.id)!.rank - arr.roles.get(b.id)!.rank)

@@ -4,14 +4,14 @@ import { findSlot } from './adapt'
 import { addDays, mondayOf, weekday } from './dates'
 import { optionalSwim, SWIM_DAY } from './generate'
 import { swapWorkouts } from './swap'
-import { isOptional, type PlanWorkout, type RaceEvent } from './types'
+import { inBreak, isOptional, type PlanBreak, type PlanWorkout, type RaceEvent } from './types'
 
 /**
  * Ergänzt ab morgen an jedem Freitag ohne Schwimmeinheit das optionale Schwimmen, in jeder Woche, in der
  * ein Rennen noch Einheiten hat. Nicht in der Rennwoche (ab 6 Tagen vor dem Rennen) und nicht, wenn an dem
  * Freitag schon geschwommen wird. Eine ausgelassene Schwimmeinheit bleibt stehen, der Tag wird also nicht neu belegt.
  */
-export function addFridaySwims(plan: PlanWorkout[], events: RaceEvent[], today: string, newId: () => string): PlanWorkout[] {
+export function addFridaySwims(plan: PlanWorkout[], events: RaceEvent[], today: string, newId: () => string, breaks: PlanBreak[] = []): PlanWorkout[] {
   const out: PlanWorkout[] = []
   const swimDays = new Set(plan.filter((w) => w.sport === 'swim').map((w) => w.date))
   for (const e of events) {
@@ -25,7 +25,7 @@ export function addFridaySwims(plan: PlanWorkout[], events: RaceEvent[], today: 
     }
     for (const [monday, ref] of weeks) {
       const date = addDays(monday, SWIM_DAY)
-      if (date <= today || date >= raceWeekStart || swimDays.has(date)) continue
+      if (date <= today || date >= raceWeekStart || swimDays.has(date) || inBreak(breaks, date)) continue
       swimDays.add(date)
       out.push({ ...optionalSwim(ref.phase), id: newId(), event_id: e.id, date, phase: ref.phase, week_index: ref.week_index, status: 'planned', activity_id: null, moved_from: null })
     }

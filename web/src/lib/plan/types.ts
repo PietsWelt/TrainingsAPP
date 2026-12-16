@@ -108,6 +108,20 @@ export interface Fitness {
 export const MARK_OPTIONAL = '(optional)'
 export const isOptional = (w: Pick<PlanWorkout, 'title'>) => !!w.title?.includes(MARK_OPTIONAL)
 
+/**
+ * Urlaub oder eine Woche mit wenig Zeit, von dir eingetragen (YYYY-MM-DD, beide Tage inklusive).
+ * An diesen Tagen gibt es nur wenige kurze, optionale Läufe, und die Woche zählt als Entlastungswoche.
+ */
+export interface PlanBreak {
+  id: string
+  from: string
+  to: string
+  /** Was du in der Zeit machst, z. B. „Skiurlaub: 4–5 Tage Snowboard“. */
+  note: string
+}
+
+export const inBreak = (breaks: PlanBreak[], date: string) => breaks.find((b) => b.from <= date && date <= b.to)
+
 export const PHASE_LABEL: Record<Phase, string> = {
   base: 'Grundlage',
   build: 'Aufbau',

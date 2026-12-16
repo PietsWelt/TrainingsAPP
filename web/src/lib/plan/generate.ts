@@ -4,7 +4,7 @@
 
 import { anchorText } from './anchor'
 import { addDays, daysBetween, mondayOf } from './dates'
-import { isTri, MARK_OPTIONAL, type EventType, type RepeatStep, type Step, type WorkStep, type Fitness, type Kind, type Phase, type PlanWorkout, type RaceEvent, type RunEventType, type Sport, type TriEventType } from './types'
+import { inBreak, isTri, MARK_OPTIONAL, type EventType, type PlanBreak, type RepeatStep, type Step, type WorkStep, type Fitness, type Kind, type Phase, type PlanWorkout, type RaceEvent, type RunEventType, type Sport, type TriEventType } from './types'
 
 interface RunSpec {
   km: number
@@ -54,34 +54,47 @@ const TAPER_FACTORS: Record<number, number[]> = { 1: [0.55], 2: [0.65, 0.5], 3: 
  * Entlastungswochen: nach 3 Belastungswochen, oder in der letzten Woche einer Phase, wenn davor
  * mindestens 2 Belastungswochen lagen. Nie im Tapering und nie direkt davor, das Tapering entlastet ohnehin.
  */
-export function deloadWeeks(phases: Phase[]): boolean[] {
+export function deloadWeeks(phases: Phase[], forced: boolean[] = []): boolean[] {
   let loads = 0
   return phases.map((p, i) => {
     const next = phases[i + 1]
-    if (p === 'taper' || next === 'taper') {
+    if (p === 'taper') {
       loads++
       return false
     }
-    const deload = loads >= 3 || (next !== undefined && next !== p && loads >= 2)
+    // Von dir festgelegt (Urlaub, wenig Zeit): immer Entlastung, danach beginnt der Rhythmus neu.
+    if (forced[i]) {
+      loads = 0
+      return true
+    }
+    if (next === 'taper') {
+      loads++
+      return false
+    }
+    // Die nächste Woche ist schon als Entlastung festgelegt: hier keine zweite.
+    const deload = !forced[i + 1] && (loads >= 3 || (next !== undefined && next !== p && loads >= 2))
     loads = deload ? 0 : loads + 1
     return deload
   })
 }
 
 /** Wochenumfang je Woche (km oder Stunden). */
-export function volumesFor(phases: Phase[], start: number, peak: number): number[] {
+export function volumesFor(phases: Phase[], start: number, peak: number, forced: boolean[] = []): number[] {
   const out: number[] = []
   let v = start
   let lastFull = start
   const nTaper = phases.filter((p) => p === 'taper').length
   const taperF = TAPER_FACTORS[nTaper] ?? TAPER_FACTORS[3].slice(-nTaper)
-  const deload = deloadWeeks(phases)
+  const deload = deloadWeeks(phases, forced)
   let ti = 0
   phases.forEach((p, i) => {
     if (p === 'taper') {
       out.push(lastFull * taperF[ti++])
     } else if (deload[i]) {
       out.push(lastFull * 0.75) // Entlastungswoche
+    } else if (forced[i - 1]) {
+      // Nach Urlaub oder einer Woche mit wenig Zeit: etwas unter dem Stand von davor wieder einsteigen, ohne Steigerung.
+      out.push(lastFull * 0.9)
     } else {
       out.push(v)
       lastFull = v
@@ -590,6 +603,21 @@ export function optionalSwim(phase: Phase): Draft {
   }
 }
 
+// ---------- Urlaub ----------
+
+/** Kurzer, optionaler Lauf im Urlaub: Wenn du Lust hast, sonst nicht. */
+function breakRun(b: PlanBreak, p: Paces | null): Draft {
+  return {
+    sport: 'run',
+    kind: 'easy',
+    title: `Lockerer Lauf ${MARK_OPTIONAL}`,
+    description: `${b.note || 'Urlaub'}. Laufen nur, wenn du Lust hast: 30 min ganz locker, kein Tempo. Die Woche zählt als Entlastungswoche.`,
+    duration_min: 30,
+    distance_km: r1((30 * 60) / easyMid(p)),
+    key_session: false,
+  }
+}
+
 // ---------- Rennwoche ----------
 
 function raceWeek(event: RaceEvent, p: Paces | null): [number, Draft][] {
@@ -671,8 +699,10 @@ const hasPace = (steps: Step[] | undefined): boolean => !!steps?.some((s) => (s.
  * Tapering) und Wochennummern ab diesem Tag, und neu geplant wird nur der Rest. Sonst würde jedes
  * Neuplanen die Grundlage wieder bei heute beginnen und den ganzen Plan nach hinten schieben.
  * Umfang und Tempos starten trotzdem bei deinem heutigen Stand.
+ * `breaks`: Urlaub oder Wochen mit wenig Zeit. Eine Woche, die zu mindestens 4 Tagen darin liegt, ist eine
+ * Entlastungswoche. An den Tagen selbst gibt es höchstens 2 kurze, optionale Läufe pro Woche, sonst nichts.
  */
-export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, newId: () => string, planStart?: string): PlanWorkout[] {
+export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, newId: () => string, planStart?: string, breaks: PlanBreak[] = []): PlanWorkout[] {
   const start = addDays(today, 1)
   if (event.date < start) return []
   const raceMonday = mondayOf(event.date)
@@ -689,11 +719,13 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
   const pacesAt = (w: number) => pacesFrom(w - skip)
   const dpw = Math.min(7, Math.max(3, event.days_per_week))
 
+  // Wochen, die zu mindestens 4 Tagen im Urlaub liegen, sind Entlastungswochen.
+  const forced = allPhases.map((_, w) => [0, 1, 2, 3, 4, 5, 6].filter((d) => inBreak(breaks, addDays(firstMonday, w * 7 + d))).length >= 4).slice(skip)
   let volumes: number[]
   if (tri) {
     const s = spec as TriSpec
     const current = fitness.weeklyHours.swim + fitness.weeklyHours.bike + fitness.weeklyHours.run
-    volumes = volumesFor(phases, Math.min(s.peakH * 0.75, Math.max(s.minH, current)), s.peakH)
+    volumes = volumesFor(phases, Math.min(s.peakH * 0.75, Math.max(s.minH, current)), s.peakH, forced)
   } else {
     const s = spec as RunSpec
     // Kein Sprung zum Start: höchstens 15 % über deinem Schnitt der letzten 6 Wochen, auch wenn die
@@ -702,7 +734,7 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
     const from = current > 0 ? Math.max(current, Math.min(s.minKm, current * 1.15)) : s.minKm
     // Spitzenumfang nach Zeit begrenzen: Wer langsamer läuft, braucht für dieselben km mehr Stunden.
     const peak = peakKm(event.type as RunEventType, pacesFrom(0))
-    volumes = volumesFor(phases, Math.min(peak * 0.75, from), peak)
+    volumes = volumesFor(phases, Math.min(peak * 0.75, from), peak, forced)
   }
   // Langer Lauf höchstens 10 % länger als dein bisher längster der letzten 30 Tage bzw. des Plans
   // (Frandsen et al. 2025, BJSM: Verletzungsrisiko steigt bei Einzelläufen deutlich darüber).
@@ -713,9 +745,18 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
   const raceWeekStart = addDays(event.date, -6)
   // Woher die Tempos stammen, steht in der Beschreibung (und in „Warum diese Einheit?“).
   const source = anchor ? ` ${PACE_SOURCE} ${anchorText(anchor)}.` : ''
+  // Urlaub: höchstens 2 kurze, optionale Läufe pro Woche, alles andere fällt weg (das Rennen bleibt).
+  const breakRuns = new Map<string, number>()
   const push = (date: string, week: number, phase: Phase, d: Draft, isRaceWeek = false) => {
     if (date < start || date > event.date) return
     if (!isRaceWeek && date >= raceWeekStart) return
+    const off = d.sport !== 'race' ? inBreak(breaks, date) : undefined
+    if (off) {
+      const n = breakRuns.get(mondayOf(date)) ?? 0
+      if (d.sport !== 'run' || n >= 2) return
+      breakRuns.set(mondayOf(date), n + 1)
+      d = breakRun(off, pacesAt(week - 1))
+    }
     if (source && d.sport === 'run' && hasPace(d.steps)) d = { ...d, description: d.description + source }
     out.push({ ...d, id: newId(), event_id: event.id, date, phase, week_index: week, status: 'planned', activity_id: null, moved_from: null })
   }

@@ -20,6 +20,7 @@ import { explain } from '../lib/plan/explain'
 import type { Activity, GarminLactate, RacePrediction } from '../lib/types'
 import type { Best } from '../lib/records'
 import { RaceCheck } from './PlanInsights'
+import { BreaksCard, breaksIn, isBreakWeek, useBreaks, WeekBreakLine } from './PlanBreaks'
 import { arrange, planScope } from '../lib/plan/multi'
 import { PrioritySheet, PriorityCard, PriorityQuestion, PrioStar } from './PlanPriority'
 import { canSwap, SwapIcon, SwapSheet } from './PlanSwap'
@@ -134,6 +135,7 @@ export function Plan({ plan, gym, activities, records, predictions, garminRaces,
           <EventHeader event={selected} workouts={ownWorkouts} today={today} activities={activities} sideOf={hostName(selected.id)} onEdit={() => setEditing(selected)} />
           <PriorityCard arr={arr} event={selected} events={plan.events} onChange={() => setAskPrio(true)} />
           <RaceCheck event={selected} workouts={ownWorkouts} activities={activities ?? []} records={records ?? []} predictions={predictions} lactate={lactate} plan={plan} today={today} />
+          <BreaksCard plan={plan} />
           <WeekList activities={activities} workouts={workouts} all={plan.workouts} gym={gym ?? {}} today={today} onOpen={setOpenId} onToggle={(w) => toggleDone(w)} />
           {ownWorkouts.some((w) => w.date >= today && w.status === 'planned' && hasHrStep(w.steps)) && <EasyTargetCard />}
         </>
@@ -351,6 +353,7 @@ function WeekSummary({ monday, workouts, onOpen }: { monday: string; workouts: P
   const kinds = weekKinds(workouts)
   const race = workouts.find((w) => w.sport === 'race')
   const { easyPct } = plannedIntensity(workouts)
+  const off = breaksIn(useBreaks(), monday)[0]
   return (
     <button
       onClick={onOpen}
@@ -363,7 +366,7 @@ function WeekSummary({ monday, workouts, onOpen }: { monday: string; workouts: P
           Woche {w0.week_index} <span className="font-normal text-ink-3">· {PHASE_LABEL[w0.phase]}{runKm > 0 ? ` · ${Math.round(runKm)} km` : mins > 0 ? ` · ${(mins / 60).toFixed(1).replace('.', ',')} h` : ''}</span>
         </span>
         <span className="block truncate text-xs text-ink-2">
-          {dateLabel(monday)} · {race ? race.title : kinds || 'Ruhig'}
+          {dateLabel(monday)} · {race ? race.title : off ? off.note || 'Urlaub' : kinds || 'Ruhig'}
         </span>
       </span>
       {easyPct != null && <IntensityBar pct={easyPct} compact />}
@@ -394,6 +397,7 @@ function Week({ monday, workouts, all, gym, today, activities, onOpen, onToggle 
   const mins = workouts.filter((w) => w.sport !== 'race').reduce((a, w) => a + (w.duration_min ?? 0), 0)
   const isNow = monday === mondayOf(today)
   const { easyPct } = plannedIntensity(workouts)
+  const breaks = useBreaks()
   return (
     <Card className={isNow ? 'p-4 ring-2 ring-accent/30' : ''}>
       <header className="mb-1">
@@ -441,7 +445,9 @@ function Week({ monday, workouts, all, gym, today, activities, onOpen, onToggle 
           </li>
         ))}
       </ul>
-      <WeekStrengthLine monday={monday} workouts={all} gym={gym} today={today} />
+      <WeekBreakLine monday={monday} breaks={breaks} />
+      {/* Im Urlaub kein Kraft-Vorschlag: Da ist anderer Sport. */}
+      {!isBreakWeek(breaks, monday) && <WeekStrengthLine monday={monday} workouts={all} gym={gym} today={today} />}
     </Card>
   )
 }
