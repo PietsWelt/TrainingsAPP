@@ -3,7 +3,7 @@
 
 import { addDays, daysBetween, mondayOf, WEEKDAY_LONG, weekday } from './dates'
 import type { Change } from './adapt'
-import type { PlanWorkout } from './types'
+import { isOptional, type PlanWorkout } from './types'
 
 export interface SwapDay {
   date: string
@@ -25,7 +25,8 @@ function moveTo(x: PlanWorkout, date: string): PlanWorkout {
 
 /** Die Einheiten, die beim Umlegen von `w` auf `date` ihren Tag wechseln. */
 export function swapWorkouts(all: PlanWorkout[], w: PlanWorkout, date: string): Change {
-  const others = all.filter((x) => x.date === date && x.id !== w.id && x.status === 'planned' && x.sport !== 'race')
+  // Optionales (Freitags-Schwimmen) bleibt, wo es ist, und verdrängt beim Umlegen auch nichts.
+  const others = isOptional(w) ? [] : all.filter((x) => x.date === date && x.id !== w.id && x.status === 'planned' && x.sport !== 'race' && !isOptional(x))
   const changed = [moveTo(w, date), ...others.map((x) => moveTo(x, w.date))]
   const day = WEEKDAY_LONG[weekday(date)]
   const message = others.length
@@ -46,7 +47,7 @@ export function swapDays(all: PlanWorkout[], w: PlanWorkout, today: string): Swa
     const date = addDays(monday, i)
     if (date < today || date === w.date) continue
     const there = all.filter((x) => x.date === date && x.id !== w.id)
-    const others = there.filter((x) => x.status === 'planned' && x.sport !== 'race')
+    const others = isOptional(w) ? [] : there.filter((x) => x.status === 'planned' && x.sport !== 'race' && !isOptional(x))
     let blocked: string | null = null
     if (there.some((x) => x.sport === 'race')) blocked = 'Renntag'
     else if (there.some((x) => x.status === 'done')) blocked = 'Schon trainiert'

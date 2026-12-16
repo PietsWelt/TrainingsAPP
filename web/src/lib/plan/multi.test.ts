@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { addDays, daysBetween } from './dates'
 import { generatePlan } from './generate'
 import { arrange, generateAll, MINI_TAPER, RECOVERY } from './multi'
-import type { Fitness, PlanWorkout, RaceEvent } from './types'
+import { isOptional, type Fitness, type PlanWorkout, type RaceEvent } from './types'
 
 let n = 0
 const id = () => `m${++n}`
@@ -68,7 +68,7 @@ describe('generateAll', () => {
 
   it('never plans two sessions of different races on the same day', () => {
     const ws = generateAll([tenK, half, marathon], fit, TODAY, id)
-    const days = ws.filter((w) => w.sport !== 'race').map((w) => w.date)
+    const days = ws.filter((w) => w.sport !== 'race' && !isOptional(w)).map((w) => w.date)
     expect(new Set(days).size).toBe(days.length)
     // Kein doppelter Umfang: keine Woche über dem Höchstumfang des Hauptplans allein.
     const single = generatePlan(marathon, fit, TODAY, id)

@@ -5,7 +5,7 @@ import { sportGroup, GROUP_LABEL } from '../format'
 import type { Activity } from '../types'
 import { restoreOriginal, skipWorkout, scaleWorkout, snapshot } from './adapt'
 import { addDays, daysBetween } from './dates'
-import type { PlanWorkout } from './types'
+import { isOptional, type PlanWorkout } from './types'
 
 export const REENTRY = 'Wiedereinstieg'
 
@@ -59,10 +59,15 @@ export function catchUp(all: PlanWorkout[], activities: Activity[], today: strin
     if (w.status !== 'planned' || w.date >= cutoff) continue
     const min = Math.min(20, (w.duration_min ?? 40) / 2) * 60
     const sub = activities.find((a) => a.local_date === w.date && !used.has(a.id) && isEndurance(a) && (a.duration_s ?? 0) >= min)
-    if (sub) {
+    if (sub && !isOptional(w)) {
       used.add(sub.id)
       put([{ ...w, status: 'done', activity_id: sub.id }])
       replaced++
+      continue
+    }
+    // Optionales (Freitags-Schwimmen): still als ausgelassen markieren, ohne Meldung und ohne Umbau.
+    if (isOptional(w)) {
+      put([{ ...w, status: 'skipped' }])
       continue
     }
     // Ältere Einheiten nur noch als ausgelassen markieren, ohne den Plan umzubauen.

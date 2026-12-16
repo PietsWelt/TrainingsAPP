@@ -4,14 +4,19 @@ import { addDays, weekday } from './dates'
 import { stepLines } from './labels'
 import { deloadWeeks, generatePlan, longCapKm, LONG_MAX_MIN, MAX_GAIN, pacesFor, paceSchedule, peakKm, phasesFor, planThreshold, stepTotals, volumesFor } from './generate'
 import { explain } from './explain'
+import { catchUp } from './catchup'
 import { alreadyMaintained } from './usePlan'
 import type { Readiness } from '../readiness'
-import type { Fitness, PlanWorkout, RaceEvent } from './types'
+import { isOptional, type Fitness, type PlanWorkout, type RaceEvent } from './types'
+import { addFridaySwims, moveHardFromFriday } from './fridaySwim'
+import { daysBetween as daysBetweenLocal } from './dates'
 
 let n = 0
 const id = () => `w${++n}`
 const fit: Fitness = { weeklyRunKm: 30, longestRunKm: 14, weeklyHours: { swim: 1, bike: 3, run: 3 } }
 const TODAY = '2026-10-02' // Freitag
+/** Feste Einheiten ohne das optionale Freitags-Schwimmen. */
+const fixed = (ws: PlanWorkout[]) => ws.filter((w) => !isOptional(w))
 
 function ev(over: Partial<RaceEvent> = {}): RaceEvent {
   return { id: 'e1', name: 'Testlauf', date: '2027-02-28', type: 'half', goal_time_s: 6300, days_per_week: 4, long_day: 6, notes: null, ...over }
@@ -63,12 +68,13 @@ describe('generatePlan', () => {
     expect(plan.at(-1)!.date).toBe('2027-02-28')
     expect(plan.filter((w) => w.sport === 'race')).toHaveLength(1)
     // nie zwei Einheiten am selben Tag
-    expect(new Set(plan.map((w) => w.date)).size).toBe(plan.length)
+    expect(new Set(fixed(plan).map((w) => w.date)).size).toBe(fixed(plan).length)
     // langer Lauf immer am Sonntag
     for (const w of plan.filter((x) => x.kind === 'long')) expect(weekday(w.date)).toBe(6)
-    // vier Einheiten in einer normalen Woche
+    // vier Einheiten in einer normalen Woche, dazu das optionale Schwimmen
     const wk = plan.filter((w) => w.week_index === 5)
-    expect(wk).toHaveLength(4)
+    expect(fixed(wk)).toHaveLength(4)
+    expect(wk.filter(isOptional)).toHaveLength(1)
     // Paces aus der Zielzeit stehen in der Beschreibung
     expect(plan.some((w) => w.description?.includes('/km'))).toBe(true)
   })
@@ -81,7 +87,7 @@ describe('generatePlan', () => {
   it('keeps race week sessions before a mid-week race and avoids clashes', () => {
     const plan = generatePlan(ev({ date: '2026-12-02', type: '10k' }), fit, TODAY, id) // Mittwoch
     expect(plan.at(-1)!.date).toBe('2026-12-02')
-    expect(new Set(plan.map((w) => w.date)).size).toBe(plan.length)
+    expect(new Set(fixed(plan).map((w) => w.date)).size).toBe(fixed(plan).length)
   })
 
   it('builds triathlon weeks with all three sports and bricks in the build phase', () => {
@@ -90,6 +96,76 @@ describe('generatePlan', () => {
     expect(sports).toEqual(new Set(['swim', 'bike', 'run', 'race']))
     expect(plan.some((w) => w.kind === 'brick')).toBe(true)
     for (const w of plan.filter((x) => x.sport !== 'race')) expect(w.duration_min).toBeGreaterThanOrEqual(20)
+  })
+
+  it('adds an optional easy swim every Friday except in race week', () => {
+    const plan = generatePlan(ev(), fit, TODAY, id)
+    const swims = plan.filter(isOptional)
+    // Jeder Freitag von morgen bis vor die Rennwoche
+    let fridays = 0
+    for (let d = addDays(TODAY, 1); d < addDays('2027-02-28', -6); d = addDays(d, 1)) if (weekday(d) === 4) fridays++
+    expect(swims.length).toBe(fridays)
+    for (const w of swims) {
+      expect(weekday(w.date)).toBe(4)
+      expect(w).toMatchObject({ sport: 'swim', kind: 'easy', key_session: false })
+      expect(w.date < addDays('2027-02-28', -6)).toBe(true)
+    }
+    // Triathlon: kein zweites Schwimmen, wenn freitags schon eins geplant ist
+    const tri = generatePlan(ev({ type: 'tri_olympic', days_per_week: 7, long_day: 5, goal_time_s: null }), fit, TODAY, id)
+    const byDay = new Map<string, number>()
+    for (const w of tri.filter((x) => x.sport === 'swim')) byDay.set(w.date, (byDay.get(w.date) ?? 0) + 1)
+    expect([...byDay.values()].every((c) => c === 1)).toBe(true)
+  })
+
+  it('never puts a hard run on the swim Friday', () => {
+    for (const type of ['5k', '10k', 'half', 'marathon'] as const)
+      for (let d = 3; d <= 7; d++)
+        for (let long = 0; long <= 6; long++) {
+          if (long === 4) continue
+          const plan = generatePlan(ev({ type, days_per_week: d, long_day: long }), fit, TODAY, id)
+          const fridays = new Set(plan.filter(isOptional).map((w) => w.date))
+          const hard = plan.filter((w) => fridays.has(w.date) && w.sport === 'run' && w.key_session && w.kind !== 'long')
+          expect(hard, `${type} ${d} Tage, langer Lauf ${long}`).toEqual([])
+          // keine zwei harten Tage hintereinander durch das Verschieben
+          const keys = fixed(plan).filter((w) => w.key_session && w.kind !== 'long' && w.sport === 'run' && w.date < addDays(plan.at(-1)!.date, -6)).map((w) => w.date).sort()
+          for (let i = 1; i < keys.length; i++) expect(daysBetweenLocal(keys[i - 1], keys[i])).toBeGreaterThan(1)
+        }
+  })
+
+  it('moves a hard Friday run of an older plan to another day of the week', () => {
+    const e = ev({ days_per_week: 4 })
+    // alter Plan: Q2 am Freitag, wie vor dieser Regel
+    const old = fixed(generatePlan(e, fit, TODAY, id)).map((w) => (w.kind !== 'long' && w.key_session && weekday(w.date) === 3 && w.sport === 'run' ? { ...w, date: addDays(w.date, 1) } : w))
+    expect(old.some((w) => weekday(w.date) === 4 && w.key_session && w.kind !== 'long')).toBe(true)
+    const withSwims = [...old, ...addFridaySwims(old, [e], TODAY, id)]
+    const moved = moveHardFromFriday(withSwims, TODAY)
+    const after = withSwims.map((w) => moved.find((c) => c.id === w.id) ?? w)
+    const fridays = new Set(after.filter(isOptional).map((w) => w.date))
+    expect(after.filter((w) => fridays.has(w.date) && w.sport === 'run' && w.key_session && w.kind !== 'long')).toEqual([])
+    expect(moved.length).toBeGreaterThan(0)
+  })
+
+  it('adds Friday swims to older plans once', () => {
+    const e = ev()
+    const old = fixed(generatePlan(e, fit, TODAY, id))
+    const added = addFridaySwims(old, [e], TODAY, id)
+    expect(added.length).toBe(generatePlan(e, fit, TODAY, id).filter(isOptional).length)
+    expect(added.every((w) => weekday(w.date) === 4 && isOptional(w))).toBe(true)
+    expect(addFridaySwims([...old, ...added], [e], TODAY, id)).toEqual([])
+    // Ausgelassen bleibt ausgelassen
+    const skipped = added.map((w) => ({ ...w, status: 'skipped' as const }))
+    expect(addFridaySwims([...old, ...skipped], [e], TODAY, id)).toEqual([])
+  })
+
+  it('treats a missed optional swim as skipped without moving anything', () => {
+    const e = ev()
+    const plan = generatePlan(e, fit, TODAY, id)
+    const swim = plan.find(isOptional)!
+    const later = addDays(swim.date, 2)
+    const cu = catchUp(plan, [], later, 13)
+    const s = cu.changed.find((w) => w.id === swim.id)!
+    expect(s.status).toBe('skipped')
+    expect(cu.changed.filter((w) => w.date === swim.date || w.moved_from === swim.date).every((w) => w.id === swim.id || w.sport === 'run')).toBe(true)
   })
 
   it('returns nothing for a race in the past', () => {
@@ -101,7 +177,7 @@ describe('generatePlan', () => {
       for (let d = 3; d <= 7; d++) {
         const plan = generatePlan(ev({ type, days_per_week: d }), fit, TODAY, id)
         expect(plan.length).toBeGreaterThan(10)
-        expect(new Set(plan.map((w) => w.date)).size).toBe(plan.length)
+        expect(new Set(fixed(plan).map((w) => w.date)).size).toBe(fixed(plan).length)
         for (const w of plan) expect(Number.isFinite(w.duration_min ?? 0)).toBe(true)
       }
   })

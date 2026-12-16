@@ -104,6 +104,10 @@ export interface Fitness {
   aetHr?: number | null
 }
 
+/** Kennzeichen im Titel: Die Einheit ist ein Angebot (Freitags-Schwimmen). Auslassen gilt nicht als verpasst. */
+export const MARK_OPTIONAL = '(optional)'
+export const isOptional = (w: Pick<PlanWorkout, 'title'>) => !!w.title?.includes(MARK_OPTIONAL)
+
 export const PHASE_LABEL: Record<Phase, string> = {
   base: 'Grundlage',
   build: 'Aufbau',

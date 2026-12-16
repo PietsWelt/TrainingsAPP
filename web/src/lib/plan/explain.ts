@@ -126,6 +126,14 @@ const SPORT_TWEAK: Partial<Record<`${PlanWorkout['sport']}:${Kind}`, Partial<Exp
     short: 'Hebt dein Schwimmtempo über die Wettkampfdistanz.',
     tip: 'Kurze Pausen am Beckenrand, gleichmäßige Zeiten über alle Wiederholungen.',
   },
+  'swim:easy': {
+    short: 'Lockerer Ausgleich ohne Stoß für Beine und Sehnen. Optional.',
+    purpose: 'Etwas zusätzliche Ausdauer und Beweglichkeit, ohne die Laufbelastung zu erhöhen. Wenn du müde bist, lass es weg.',
+    evidence:
+      'Schwimmen überträgt sich nur wenig auf die Laufleistung, weil vor allem andere Muskeln arbeiten. Als lockere Zusatzeinheit hält es Herz und Kreislauf in Schwung, ohne die Beine zu ermüden.',
+    sources: ['Tanaka 1994, Sports Med (Übertragung zwischen Laufen, Rad und Schwimmen)'],
+    tip: 'Locker und technisch sauber, kein Tempo. Es soll sich danach eher erholsam anfühlen.',
+  },
   'bike:long': {
     short: 'Ausdauer auf dem Rad, die Basis für Triathlon.',
     tip: 'Ruhig fahren und Verpflegung üben: etwa alle 20–30 Minuten essen oder trinken.',

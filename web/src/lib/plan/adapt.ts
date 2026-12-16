@@ -6,7 +6,7 @@ import type { Activity } from '../types'
 import { addDays, daysBetween, mondayOf, WEEKDAY_LONG, weekday } from './dates'
 import type { Readiness } from '../readiness'
 import { hrRange, hrText, stepTotals } from './generate'
-import type { Feedback, Kind, PlanWorkout, Step, WorkStep } from './types'
+import { isOptional, type Feedback, type Kind, type PlanWorkout, type Step, type WorkStep } from './types'
 
 export interface Change {
   changed: PlanWorkout[]
@@ -30,7 +30,7 @@ export function skipWorkout(all: PlanWorkout[], id: string, today: string): Chan
 
   const target = w.key_session && w.phase !== 'taper' && w.sport !== 'race' ? findSlot(plan, w, today, raceDate) : null
   if (target) {
-    const replaced = plan.find((x) => x.date === target && x.id !== w.id && x.status === 'planned')
+    const replaced = plan.find((x) => x.date === target && x.id !== w.id && x.status === 'planned' && !isOptional(x))
     if (replaced) changed.push({ ...replaced, status: 'skipped' })
     changed.push({ ...w, date: target, moved_from: w.moved_from ?? w.date, status: 'planned' })
     message = `${w.title} auf ${WEEKDAY_LONG[weekday(target)]} verschoben${replaced ? ` (statt „${replaced.title}“)` : ''}.`
@@ -78,7 +78,8 @@ export function findSlot(plan: PlanWorkout[], w: PlanWorkout, today: string, rac
     if (date <= today || date === w.date) continue
     if (raceDate && date >= addDays(raceDate, -1)) continue
     if (isHard(date) || isHard(addDays(date, -1)) || isHard(addDays(date, 1))) continue
-    const others = plan.filter((x) => x.id !== w.id && x.date === date && x.status !== 'skipped')
+    // Optionales (Freitags-Schwimmen) belegt keinen Tag, außer du hast es schon gemacht.
+    const others = plan.filter((x) => x.id !== w.id && x.date === date && x.status !== 'skipped' && (!isOptional(x) || x.status === 'done'))
     if (others.some((x) => x.status === 'done')) continue
     const free = others.length === 0
     if (!free && others.some((x) => x.key_session)) continue
@@ -268,7 +269,7 @@ function proposalFor(all: PlanWorkout[], today: string, cause: string, reason: s
   if (w.phase !== 'taper') {
     const slot = findSlot(plan, w, today, raceDate)
     if (slot) {
-      const replaced = plan.find((x) => x.date === slot && x.id !== w.id && x.status === 'planned')
+      const replaced = plan.find((x) => x.date === slot && x.id !== w.id && x.status === 'planned' && !isOptional(x))
       const changed: PlanWorkout[] = [{ ...w, date: slot, moved_from: w.moved_from ?? w.date }]
       if (replaced) changed.push({ ...replaced, status: 'skipped' })
       options.push({
