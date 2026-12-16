@@ -9,7 +9,7 @@ import { alreadyMaintained } from './usePlan'
 import type { Readiness } from '../readiness'
 import { isOptional, type Fitness, type PlanWorkout, type RaceEvent } from './types'
 import { addFridaySwims, moveHardFromFriday } from './fridaySwim'
-import { daysBetween as daysBetweenLocal } from './dates'
+import { daysBetween as daysBetweenLocal, mondayOf as mondayOfLocal } from './dates'
 
 let n = 0
 const id = () => `w${++n}`
@@ -184,6 +184,39 @@ describe('generatePlan', () => {
     const fresh = generatePlan(e, fit, '2026-12-16', id)
     expect(fresh.filter((w) => w.phase === 'base').at(-1)!.date > first.filter((w) => w.phase === 'base').at(-1)!.date).toBe(true)
     expect(again.filter((w) => w.phase === 'base').at(-1)?.date ?? '').toBe(first.filter((w) => w.phase === 'base').at(-1)!.date)
+  })
+
+  it('turns a holiday into a light deload week with only short optional runs', () => {
+    const e = ev({ date: '2027-05-02', days_per_week: 4 })
+    const ski = { id: 'b', from: '2027-02-20', to: '2027-02-27', note: 'Skiurlaub: 4–5 Tage Snowboard' }
+    const normal = generatePlan(e, fit, '2026-12-16', id)
+    const plan = generatePlan(e, fit, '2026-12-16', id, undefined, [ski])
+    const inside = plan.filter((w) => w.date >= ski.from && w.date <= ski.to)
+    expect(inside.length).toBeGreaterThan(0)
+    for (const w of inside) expect(w).toMatchObject({ sport: 'run', kind: 'easy', key_session: false, duration_min: 30 })
+    expect(inside.every(isOptional)).toBe(true)
+    expect(inside[0].description).toContain('Snowboard')
+    // höchstens 2 Läufe pro Kalenderwoche im Urlaub, kein Schwimmen
+    const perWeek = new Map<string, number>()
+    for (const w of inside) perWeek.set(mondayOfLocal(w.date), (perWeek.get(mondayOfLocal(w.date)) ?? 0) + 1)
+    expect([...perWeek.values()].every((n) => n <= 2)).toBe(true)
+    // Die Woche 22.–28. Februar ist Entlastung: deutlich weniger als ohne Urlaub
+    const km = (ws: PlanWorkout[]) => ws.filter((w) => w.date >= '2027-02-22' && w.date <= '2027-02-28' && w.sport === 'run').reduce((a, w) => a + (w.distance_km ?? 0), 0)
+    expect(km(plan)).toBeLessThan(km(normal) * 0.6)
+    // Phasen bleiben gleich
+    for (const w of plan) {
+      const o = normal.find((x) => x.date === w.date)
+      if (o) expect(w.phase).toBe(o.phase)
+    }
+  })
+
+  it('forced deload weeks reset the deload rhythm', () => {
+    const phases = phasesFor(16, 2)
+    const forced = phases.map((_, i) => i === 5)
+    const d = deloadWeeks(phases, forced)
+    expect(d[5]).toBe(true)
+    expect(d[4]).toBe(false)
+    expect(d.slice(6, 9).some(Boolean)).toBe(false)
   })
 
   it('returns nothing for a race in the past', () => {

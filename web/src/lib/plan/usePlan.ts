@@ -16,7 +16,7 @@ import { deload, longRunGuard, overloadCheck } from './overload'
 import { swapWorkouts } from './swap'
 import { addToList, appState, getState, setState } from '../appState'
 import { hasColumn, planStore } from './store'
-import type { Feedback, PlanWorkout, RaceEvent } from './types'
+import type { Feedback, PlanBreak, PlanWorkout, RaceEvent } from './types'
 
 export interface PlanState {
   events: RaceEvent[]
@@ -35,6 +35,8 @@ export interface PlanState {
   applyChanges(changed: PlanWorkout[]): Promise<void>
   /** Plant alle kommenden Rennen ab morgen neu, z.B. damit die Tempos zur gemessenen Schwelle passen. */
   replan(): Promise<void>
+  /** Speichert Urlaub/leichte Wochen und plant ab morgen neu (Phasen bleiben). */
+  saveBreaks(list: PlanBreak[]): Promise<void>
   /** Einschätzung nach der Einheit; liefert den Hinweistext. */
   rate(w: PlanWorkout, feedback: Feedback | null): Promise<string>
 }
@@ -58,6 +60,7 @@ const NO_LACTATE: GarminLactate[] = []
 // Liegen in app_state, damit ein am Handy entfernter Haken nicht am PC zurückkommt.
 const readReleased = (): number[] => getState<number[]>('plan.released', [])
 const release = (id: number) => void addToList('plan.released', id)
+const readBreaks = () => getState<PlanBreak[]>('plan.breaks', [])
 const readApplied = () => getState<{ date: string; level: number } | null>('overload.applied', null)
 
 /** Nachholen, Wiedereinstieg und Überlastungsschutz laufen pro Halbtag und Sync nur auf einem Gerät. */
@@ -100,7 +103,7 @@ export function usePlan(
         void setState('plan.phases.repaired', true)
         if (restartedPlans(ws, ev, today).length) {
           const tomorrow = addDays(today, 1)
-          const plan = generateAll(ev, fitnessFrom(activities, today, records, lactate), today, () => crypto.randomUUID(), planStarts(ws))
+          const plan = generateAll(ev, fitnessFrom(activities, today, records, lactate), today, () => crypto.randomUUID(), planStarts(ws), readBreaks())
           for (const e of ev.filter((x) => x.date >= tomorrow)) await planStore.replaceFrom(e.id, tomorrow, plan.filter((w) => w.event_id === e.id))
           ws = await planStore.listWorkouts()
           toast('Plan angepasst: Grundlage, Aufbau und Spitze liegen wieder dort, wo sie ursprünglich geplant waren.')
@@ -113,7 +116,7 @@ export function usePlan(
       const done = autoComplete(ws, usable, today)
       const fitness = fitnessFrom(activities, today, records, lactate)
       // Ablauf für die Uhr bei älteren Plänen nachtragen (Plan ab heute neu berechnen, nur Abläufe übernehmen).
-      const fresh = hasColumn('steps') && needsSteps(ws, today) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID(), planStarts(ws)) : []
+      const fresh = hasColumn('steps') && needsSteps(ws, today) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID(), planStarts(ws), readBreaks()) : []
       const filled = hasColumn('steps')
         ? ev
             .filter((e) => e.date >= today)
@@ -170,14 +173,14 @@ export function usePlan(
       // Fälschlich erkannte Pause (alter Gerätespeicher) rückgängig machen. Läuft auf frischen Daten immer, nicht nur einmal pro Halbtag.
       let undo: PlanWorkout[] = []
       if (live && current.some((w) => w.status === 'planned' && w.date >= today && w.title.includes(REENTRY))) {
-        const base = current.some((w) => w.title.includes(REENTRY) && !w.original) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID(), planStarts(current)) : []
+        const base = current.some((w) => w.title.includes(REENTRY) && !w.original) ? generateAll(ev, fitness, addDays(today, -1), () => crypto.randomUUID(), planStarts(current), readBreaks()) : []
         const un = undoReentry(current, activities, today, base)
         current = current.map((w) => un.changed.find((c) => c.id === w.id) ?? w)
         undo = un.changed
         if (un.messages.length) toast(`Plan angepasst: ${un.messages.join(' ')}`)
       }
       // Ältere Pläne: optionales Schwimmen am Freitag nachtragen (neue Pläne haben es schon).
-      const swims = maintain ? addFridaySwims(current, ev, today, () => crypto.randomUUID()) : []
+      const swims = maintain ? addFridaySwims(current, ev, today, () => crypto.randomUUID(), readBreaks()) : []
       current = [...current, ...swims].sort((a, b) => a.date.localeCompare(b.date))
       // Am Schwimm-Freitag keine harte Laufeinheit: auf einen anderen Tag der Woche legen.
       const fri = maintain ? moveHardFromFriday(current, today) : []
@@ -214,7 +217,7 @@ export function usePlan(
     const tomorrow = addDays(today, 1)
     // Phasen und Wochennummern laufen weiter, statt mit der Grundlage wieder bei heute zu beginnen.
     const starts = planStarts(await planStore.listWorkouts())
-    const plan = generateAll(list, fitnessFrom(activities ?? [], today, records, lactate), today, () => crypto.randomUUID(), starts)
+    const plan = generateAll(list, fitnessFrom(activities ?? [], today, records, lactate), today, () => crypto.randomUUID(), starts, readBreaks())
     for (const e of list.filter((x) => x.date >= tomorrow)) await planStore.replaceFrom(e.id, tomorrow, plan.filter((w) => w.event_id === e.id))
   }
 
@@ -250,6 +253,11 @@ export function usePlan(
       await reload()
     },
     async replan() {
+      await replanAll(events)
+      await reload()
+    },
+    async saveBreaks(list) {
+      await setState('plan.breaks', list)
       await replanAll(events)
       await reload()
     },
