@@ -4,7 +4,7 @@
 
 import { anchorText } from './anchor'
 import { addDays, daysBetween, mondayOf } from './dates'
-import { isTri, type EventType, type RepeatStep, type Step, type WorkStep, type Fitness, type Kind, type Phase, type PlanWorkout, type RaceEvent, type RunEventType, type Sport, type TriEventType } from './types'
+import { isTri, MARK_OPTIONAL, type EventType, type RepeatStep, type Step, type WorkStep, type Fitness, type Kind, type Phase, type PlanWorkout, type RaceEvent, type RunEventType, type Sport, type TriEventType } from './types'
 
 interface RunSpec {
   km: number
@@ -548,6 +548,25 @@ function triWeek(type: TriEventType, phase: Phase, pw: number, hours: number, ro
   return m
 }
 
+// ---------- Optionales Schwimmen ----------
+
+/** Wochentag des optionalen Schwimmens (0 = Montag): Freitag. */
+export const SWIM_DAY = 4
+
+/** Lockeres Schwimmen als Ausgleich zum Laufen, ohne Belastung für die Beine. In Tapering und Spitze kürzer. */
+export function optionalSwim(phase: Phase): Draft {
+  const short = phase === 'taper' || phase === 'peak'
+  return {
+    sport: 'swim',
+    kind: 'easy',
+    title: `Schwimmen ${MARK_OPTIONAL}`,
+    description: `Optional. Locker schwimmen, ${short ? '20–30' : '30–45'} min, z. B. Technik und lockere Bahnen. Kein Tempo, die Beine sollen sich erholen. Wenn du es auslässt, ändert sich am Plan nichts.`,
+    duration_min: short ? 30 : 40,
+    distance_km: null,
+    key_session: false,
+  }
+}
+
 // ---------- Rennwoche ----------
 
 function raceWeek(event: RaceEvent, p: Paces | null): [number, Draft][] {
@@ -685,11 +704,13 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
       const layout = rotate(TRI_TEMPLATES[dpw], 5, event.long_day)
       const drafts = triWeek(event.type as TriEventType, phase, pw, volumes[w], layout.map(([, r]) => r))
       for (const [day, role] of layout) push(addDays(monday, day), w + 1, phase, drafts.get(role)!)
+      if (!layout.some(([day, role]) => day === SWIM_DAY && role === 'S')) push(addDays(monday, SWIM_DAY), w + 1, phase, optionalSwim(phase))
     } else {
       const layout = rotate(RUN_TEMPLATES[dpw], 6, event.long_day)
       const drafts = runWeek(event.type as RunEventType, phase, pw, volumes[w], layout.map(([, r]) => r), pacesAt(w), longest > 0 ? longest * 1.1 : Infinity, fitness.aetHr)
       if (layout.some(([, r]) => r === 'L')) longest = Math.max(longest, drafts.get('L')!.distance_km ?? 0)
       for (const [day, role] of layout) push(addDays(monday, day), w + 1, phase, drafts.get(role)!)
+      push(addDays(monday, SWIM_DAY), w + 1, phase, optionalSwim(phase))
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date))

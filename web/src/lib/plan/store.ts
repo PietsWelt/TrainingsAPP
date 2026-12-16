@@ -143,8 +143,10 @@ const localStore = (): PlanStore => {
       persist()
     },
     async updateWorkouts(ws) {
+      // Wie upsert in Supabase: bekannte Einheiten ersetzen, neue anhängen.
       const byId = new Map(ws.map((w) => [w.id, w]))
-      workouts = workouts.map((w) => byId.get(w.id) ?? w)
+      const known = new Set(workouts.map((w) => w.id))
+      workouts = [...workouts.map((w) => byId.get(w.id) ?? w), ...ws.filter((w) => !known.has(w.id))]
       persist()
     },
   }

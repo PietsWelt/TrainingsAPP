@@ -7,7 +7,7 @@
 import { scaleWorkout, snapshot } from './adapt'
 import { addDays, daysBetween } from './dates'
 import { fmtDuration, generatePlan, raceDistanceKm } from './generate'
-import { eventTypeLabel, isTri, type EventType, type Fitness, type PlanWorkout, type RaceEvent } from './types'
+import { eventTypeLabel, isOptional, isTri, type EventType, type Fitness, type PlanWorkout, type RaceEvent } from './types'
 
 /** Wie anspruchsvoll eine Renndistanz ist; entscheidet bei Nebenrennen, welches mehr zählt. */
 const DEMAND: Record<EventType, number> = { '5k': 1, '10k': 2, tri_sprint: 2, half: 3, tri_olympic: 3, marathon: 4, tri_70_3: 4, tri_ironman: 5 }
@@ -104,7 +104,7 @@ export function fitnessFromPlan(ws: PlanWorkout[], raceDate: string, fallback: F
   // Wochen vor dem Tapering: 8 bis 2 Wochen vor dem Rennen.
   const from = addDays(raceDate, -56)
   const to = addDays(raceDate, -14)
-  const win = ws.filter((w) => w.date > from && w.date <= to && w.status !== 'skipped' && w.sport !== 'race')
+  const win = ws.filter((w) => w.date > from && w.date <= to && w.status !== 'skipped' && w.sport !== 'race' && !isOptional(w))
   if (!win.length) return fallback
   const hours = { swim: 0, bike: 0, run: 0 }
   let km = 0

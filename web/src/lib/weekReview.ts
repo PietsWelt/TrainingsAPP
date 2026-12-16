@@ -7,7 +7,7 @@ import { avg, sportGroup, weekStart, type SportGroup } from './format'
 import { heatPct, HOT_PCT } from './heat'
 import { HILLY, zonesPlausible } from './plan/analyze'
 import { addDays, weekday } from './plan/dates'
-import type { Phase, PlanWorkout, RaceEvent } from './plan/types'
+import { isOptional, type Phase, type PlanWorkout, type RaceEvent } from './plan/types'
 import type { Best } from './records'
 import type { Status } from '../components/ui'
 import type { Activity, DailyMetrics } from './types'
@@ -140,7 +140,8 @@ export function weekReview(
   }
 
   // Plan der Woche (ohne Rennen).
-  const ws = workouts.filter((w) => inRange(w.date, monday, sunday) && w.sport !== 'race')
+  // Optionales zählt nur, wenn du es gemacht hast.
+  const ws = workouts.filter((w) => inRange(w.date, monday, sunday) && w.sport !== 'race' && (!isOptional(w) || w.status === 'done'))
   const byId = new Map(activities.map((a) => [a.id, a]))
   const plan = ws.length
     ? {
@@ -196,7 +197,7 @@ export function weekReview(
   const next = nws.length || race
     ? {
         phase,
-        sessions: nws.filter((w) => w.sport !== 'race').length,
+        sessions: nws.filter((w) => w.sport !== 'race' && !isOptional(w)).length,
         km: r1(nws.filter((w) => w.sport === 'run').reduce((s, w) => s + (w.distance_km ?? 0), 0)),
         key: nws.filter((w) => w.key_session && w.sport !== 'race').map((w) => ({ date: w.date, title: w.title })),
         race,

@@ -3,7 +3,7 @@
 // Form = Fitness minus Ermüdung vom Vortag. Geplante Einheiten werden bis zum Rennen fortgeschrieben.
 
 import { addDays } from './plan/dates'
-import type { PlanWorkout } from './plan/types'
+import { isOptional, type PlanWorkout } from './plan/types'
 import { sportGroup } from './format'
 import type { Activity } from './types'
 
@@ -47,7 +47,9 @@ export function plannedLoad(w: Pick<PlanWorkout, 'duration_min' | 'key_session' 
  * Tageswerte von `from` bis `to`. Die Rechnung beginnt mit der ältesten Aktivität, damit die
  * 42-Tage-Fitness eingeschwungen ist. Nach `today` zählen nur geplante Einheiten.
  */
-export function fitnessSeries(activities: Activity[], planned: PlanWorkout[], from: string, to: string, today: string): FitnessDay[] {
+export function fitnessSeries(activities: Activity[], allPlanned: PlanWorkout[], from: string, to: string, today: string): FitnessDay[] {
+  // Optionales (Freitags-Schwimmen) nicht als sicher einplanen: Wie oft du schwimmst, steckt im Schnitt unten.
+  const planned = allPlanned.filter((w) => !isOptional(w))
   const load = new Map<string, number>()
   for (const a of activities) load.set(a.local_date, (load.get(a.local_date) ?? 0) + activityLoad(a))
   const perMin = loadPerMinute(activities)
