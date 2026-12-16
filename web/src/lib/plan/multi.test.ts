@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { addDays, daysBetween } from './dates'
 import { generatePlan } from './generate'
-import { arrange, generateAll, MINI_TAPER, RECOVERY } from './multi'
+import { arrange, generateAll, MINI_TAPER, planStarts, RECOVERY, restartedPlans } from './multi'
 import { isOptional, type Fitness, type PlanWorkout, type RaceEvent } from './types'
 
 let n = 0
@@ -106,5 +106,21 @@ describe('generateAll', () => {
     const longestT = Math.max(...t.map((w) => w.distance_km ?? 0))
     const firstLong = m.find((w) => w.kind === 'long')!
     expect(firstLong.distance_km!).toBeLessThanOrEqual(Math.max(longestT * 0.9, fit.longestRunKm) * 1.1 + 0.1)
+  })
+})
+
+describe('planStarts / restartedPlans', () => {
+  it('finds a plan whose weeks were restarted by a replan and repairs it', () => {
+    const e = { id: 'P', name: 'HM', date: '2027-05-02', type: 'half', goal_time_s: 6300, days_per_week: 4, long_day: 6, notes: null } as RaceEvent
+    const first = generatePlan(e, fit, '2026-10-23', id)
+    const today = '2026-12-16'
+    const past = first.filter((w) => w.date <= today)
+    const restarted = [...past, ...generatePlan(e, fit, today, id)]
+    expect(restartedPlans([...first], [e], today)).toEqual([])
+    expect(restartedPlans(restarted, [e], today)).toEqual(['P'])
+    const repaired = [...past, ...generateAll([e], fit, today, id, planStarts(restarted))]
+    expect(restartedPlans(repaired, [e], today)).toEqual([])
+    const phaseOf = new Map(first.map((w) => [w.date, w.phase]))
+    for (const w of repaired) if (phaseOf.has(w.date)) expect(w.phase).toBe(phaseOf.get(w.date))
   })
 })

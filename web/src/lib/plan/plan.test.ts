@@ -168,6 +168,24 @@ describe('generatePlan', () => {
     expect(cu.changed.filter((w) => w.date === swim.date || w.moved_from === swim.date).every((w) => w.id === swim.id || w.sport === 'run')).toBe(true)
   })
 
+  it('keeps the phases of a running plan when replanning later', () => {
+    const e = ev({ date: '2027-05-02' })
+    const first = generatePlan(e, fit, '2026-10-23', id)
+    const again = generatePlan(e, fit, '2026-12-16', id, first[0].date)
+    const byDate = new Map(first.map((w) => [w.date, w]))
+    for (const w of again) {
+      const o = byDate.get(w.date)
+      if (!o) continue
+      expect(w.phase).toBe(o.phase)
+      expect(w.week_index).toBe(o.week_index)
+    }
+    expect(again[0].date > '2026-12-16').toBe(true)
+    // Ohne Planstart beginnt die Grundlage wieder bei heute
+    const fresh = generatePlan(e, fit, '2026-12-16', id)
+    expect(fresh.filter((w) => w.phase === 'base').at(-1)!.date > first.filter((w) => w.phase === 'base').at(-1)!.date).toBe(true)
+    expect(again.filter((w) => w.phase === 'base').at(-1)?.date ?? '').toBe(first.filter((w) => w.phase === 'base').at(-1)!.date)
+  })
+
   it('returns nothing for a race in the past', () => {
     expect(generatePlan(ev({ date: '2026-09-01' }), fit, TODAY, id)).toEqual([])
   })

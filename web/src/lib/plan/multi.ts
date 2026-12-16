@@ -5,7 +5,7 @@
 // Bei mehreren Nebenrennen zählt das anspruchsvollere (längere) mehr.
 
 import { scaleWorkout, snapshot } from './adapt'
-import { addDays, daysBetween } from './dates'
+import { addDays, daysBetween, mondayOf } from './dates'
 import { fmtDuration, generatePlan, raceDistanceKm } from './generate'
 import { eventTypeLabel, isOptional, isTri, type EventType, type Fitness, type PlanWorkout, type RaceEvent } from './types'
 
@@ -223,7 +223,11 @@ export function insertRace(host: PlanWorkout[], e: RaceEvent, warnings: string[]
  * Plan für alle kommenden Rennen zusammen, ab morgen. Ohne zweites Rennen identisch mit `generatePlan`.
  * Einheiten gehören zum Rennen, dessen Planabschnitt sie bilden; ein eingebautes Rennen selbst gehört zu sich.
  */
-export function generateAll(events: RaceEvent[], fitness: Fitness, today: string, newId: () => string): PlanWorkout[] {
+/**
+ * `starts`: erster Tag des bestehenden Plans je Rennen (siehe `planStarts`), damit Neuplanen die Phasen
+ * nicht wieder bei heute beginnt.
+ */
+export function generateAll(events: RaceEvent[], fitness: Fitness, today: string, newId: () => string, starts: Map<string, string> = new Map()): PlanWorkout[] {
   const arr = arrange(events, today)
   const upcoming = events.filter((e) => arr.roles.has(e.id)).sort((a, b) => a.date.localeCompare(b.date))
   const plans = new Map<string, PlanWorkout[]>()
@@ -233,7 +237,7 @@ export function generateAll(events: RaceEvent[], fitness: Fitness, today: string
     if (role.kind === 'inside') continue
     const prev = role.kind === 'own' && role.after ? events.find((x) => x.id === role.after) : undefined
     const fit = prev && plans.has(prev.id) ? fitnessFromPlan(plans.get(prev.id)!, prev.date, fitness) : fitness
-    plans.set(e.id, generatePlan(e, fit, addDays(role.from, -1), newId))
+    plans.set(e.id, generatePlan(e, fit, addDays(role.from, -1), newId, starts.get(e.id)))
   }
   // Nebenrennen einbauen, wichtigere zuerst (sie bekommen ihre Entlastung vollständig).
   const inside = upcoming.filter((e) => arr.roles.get(e.id)!.kind === 'inside').sort((a, b) => arr.roles.get(a.id)!.rank - arr.roles.get(b.id)!.rank)
@@ -249,6 +253,38 @@ export function generateAll(events: RaceEvent[], fitness: Fitness, today: string
     )
   }
   return [...[...plans.values()].flat(), ...extra].filter((w) => w.date > today).sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/**
+ * Montag der ersten Planwoche je Rennen: aus der frühesten Einheit und ihrer Wochennummer zurückgerechnet
+ * (die erste Woche kann ohne Einheit sein, wenn der Plan am Wochenende begonnen hat).
+ */
+export function planStarts(workouts: PlanWorkout[]): Map<string, string> {
+  const first = new Map<string, PlanWorkout>()
+  for (const w of workouts) {
+    if (w.sport === 'race') continue
+    const f = first.get(w.event_id)
+    if (!f || w.date < f.date) first.set(w.event_id, w)
+  }
+  return new Map([...first].map(([id, w]) => [id, addDays(mondayOf(w.date), -7 * (Math.max(1, w.week_index) - 1))]))
+}
+
+/**
+ * Rennen, deren Plan nach einem früheren Neuplanen die Wochen wieder bei 1 zählt (Grundlage ab dem Tag des
+ * Neuplanens), obwohl er schon vorher begonnen hat: Die nächste Einheit hat eine kleinere Wochennummer,
+ * als seit dem Planstart vergangen ist.
+ */
+export function restartedPlans(workouts: PlanWorkout[], events: RaceEvent[], today: string): string[] {
+  const starts = planStarts(workouts)
+  return events
+    .filter((e) => e.date > today && starts.has(e.id))
+    .filter((e) => {
+      const next = workouts.filter((w) => w.event_id === e.id && w.sport !== 'race' && w.date > today).sort((a, b) => a.date.localeCompare(b.date))[0]
+      if (!next) return false
+      const expected = daysBetween(mondayOf(starts.get(e.id)!), mondayOf(next.date)) / 7 + 1
+      return next.week_index < expected
+    })
+    .map((e) => e.id)
 }
 
 /** Für die Anzeige: Welche Einheiten gehören zum Plan, in dem dieses Rennen liegt. */
