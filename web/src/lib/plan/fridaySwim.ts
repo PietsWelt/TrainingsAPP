@@ -1,8 +1,10 @@
 // Optionales Schwimmen jeden Freitag auch in Pläne einfügen, die vor dieser Regel erstellt wurden.
 
-import { addDays, mondayOf } from './dates'
+import { findSlot } from './adapt'
+import { addDays, mondayOf, weekday } from './dates'
 import { optionalSwim, SWIM_DAY } from './generate'
-import type { PlanWorkout, RaceEvent } from './types'
+import { swapWorkouts } from './swap'
+import { isOptional, type PlanWorkout, type RaceEvent } from './types'
 
 /**
  * Ergänzt ab morgen an jedem Freitag ohne Schwimmeinheit das optionale Schwimmen, in jeder Woche, in der
@@ -29,4 +31,30 @@ export function addFridaySwims(plan: PlanWorkout[], events: RaceEvent[], today: 
     }
   }
   return out
+}
+
+/**
+ * Nach dem Schwimmen gehen lockere Läufe, harte nicht: Eine harte Einheit (nicht der lange Lauf) an einem
+ * Freitag mit optionalem Schwimmen wandert auf einen passenden Tag derselben Woche, wie beim Verschieben
+ * (`findSlot`), ein lockerer Lauf von dort kommt auf den Freitag. Von dir verschobene oder angepasste
+ * Einheiten bleiben, wo sie sind. Findet sich kein Tag, bleibt sie am Freitag.
+ */
+export function moveHardFromFriday(plan: PlanWorkout[], today: string): PlanWorkout[] {
+  let current = plan
+  const changed = new Map<string, PlanWorkout>()
+  const swimFridays = new Set(plan.filter((w) => isOptional(w) && w.status === 'planned' && weekday(w.date) === SWIM_DAY).map((w) => w.date))
+  const hard = plan.filter(
+    (w) => swimFridays.has(w.date) && w.date > today && w.status === 'planned' && w.sport === 'run' && w.key_session && w.kind !== 'long' && !w.moved_from && !w.original,
+  )
+  for (const w0 of hard) {
+    const w = current.find((x) => x.id === w0.id)!
+    const own = current.filter((x) => x.event_id === w.event_id || x.sport === 'race')
+    const raceDate = current.find((x) => x.event_id === w.event_id && x.sport === 'race')?.date
+    const slot = findSlot(own, w, today, raceDate)
+    if (!slot) continue
+    const moved = swapWorkouts(own, w, slot).changed
+    for (const c of moved) changed.set(c.id, c)
+    current = current.map((x) => changed.get(x.id) ?? x)
+  }
+  return [...changed.values()]
 }

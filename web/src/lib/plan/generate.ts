@@ -200,6 +200,9 @@ function at(z: Zone, p: Paces | null): string {
 
 // ---------- Wochenvorlagen ----------
 
+/** Wochentag des optionalen Schwimmens (0 = Montag): Freitag. */
+export const SWIM_DAY = 4
+
 type RunRole = 'Q1' | 'Q2' | 'E' | 'R' | 'L'
 // Basis: langer Lauf am Sonntag (Index 6); wird auf den gewünschten Tag rotiert.
 const RUN_TEMPLATES: Record<number, Partial<Record<number, RunRole>>> = {
@@ -223,6 +226,29 @@ const TRI_TEMPLATES: Record<number, Partial<Record<number, TriRole>>> = {
 function rotate<T>(tpl: Partial<Record<number, T>>, baseLong: number, longDay: number): [number, T][] {
   const shift = (longDay - baseLong + 7) % 7
   return Object.entries(tpl).map(([d, r]) => [(Number(d) + shift) % 7, r as T])
+}
+
+/**
+ * Freitag ohne harte Einheit, weil dort das optionale Schwimmen liegt (nach dem Schwimmen gehen lockere
+ * Läufe, harte nicht). Liegt eine harte Einheit auf Freitag, wandert sie auf einen Tag ohne harte oder
+ * lange Einheit davor und danach (notfalls neben dem langen Lauf), bevorzugt einen freien Tag, sonst tauscht
+ * sie mit einem lockeren Lauf. Passt kein Tag, bleibt sie am Freitag.
+ */
+export function keepFridayEasy<T extends string>(layout: [number, T][], hard: readonly T[], long: readonly T[]): [number, T][] {
+  const at = new Map(layout)
+  const q = at.get(SWIM_DAY)
+  if (!q || !hard.includes(q)) return layout
+  const role = (d: number) => (d === SWIM_DAY ? undefined : at.get(((d % 7) + 7) % 7))
+  // Erst ohne harte oder lange Einheit daneben, sonst nur ohne harte daneben (neben dem langen Lauf ist es vertretbar).
+  const pick = (heavy: (r: T | undefined) => boolean) =>
+    [0, 1, 2, 3, 5, 6]
+      .filter((d) => !heavy(role(d)) && !long.includes(role(d) as T) && !heavy(role(d - 1)) && !heavy(role(d + 1)))
+      .sort((a, b) => Number(at.has(a)) - Number(at.has(b)) || Math.abs(a - SWIM_DAY) - Math.abs(b - SWIM_DAY))[0]
+  const isHard = (r: T | undefined) => r !== undefined && hard.includes(r)
+  const to = pick((r) => isHard(r) || (r !== undefined && long.includes(r))) ?? pick(isHard)
+  if (to === undefined) return layout
+  const there = at.get(to)
+  return layout.map(([d, r]): [number, T] => (d === SWIM_DAY ? [to, r] : d === to && there ? [SWIM_DAY, r] : [d, r]))
 }
 
 // ---------- Einheiten ----------
@@ -550,9 +576,6 @@ function triWeek(type: TriEventType, phase: Phase, pw: number, hours: number, ro
 
 // ---------- Optionales Schwimmen ----------
 
-/** Wochentag des optionalen Schwimmens (0 = Montag): Freitag. */
-export const SWIM_DAY = 4
-
 /** Lockeres Schwimmen als Ausgleich zum Laufen, ohne Belastung für die Beine. In Tapering und Spitze kürzer. */
 export function optionalSwim(phase: Phase): Draft {
   const short = phase === 'taper' || phase === 'peak'
@@ -701,12 +724,13 @@ export function generatePlan(event: RaceEvent, fitness: Fitness, today: string, 
     }
 
     if (tri) {
-      const layout = rotate(TRI_TEMPLATES[dpw], 5, event.long_day)
+      let layout = rotate(TRI_TEMPLATES[dpw], 5, event.long_day)
+      if (!layout.some(([day, role]) => day === SWIM_DAY && role === 'S')) layout = keepFridayEasy(layout, ['RQ', 'BQ'], ['BL', 'RL'])
       const drafts = triWeek(event.type as TriEventType, phase, pw, volumes[w], layout.map(([, r]) => r))
       for (const [day, role] of layout) push(addDays(monday, day), w + 1, phase, drafts.get(role)!)
       if (!layout.some(([day, role]) => day === SWIM_DAY && role === 'S')) push(addDays(monday, SWIM_DAY), w + 1, phase, optionalSwim(phase))
     } else {
-      const layout = rotate(RUN_TEMPLATES[dpw], 6, event.long_day)
+      const layout = keepFridayEasy(rotate(RUN_TEMPLATES[dpw], 6, event.long_day), ['Q1', 'Q2'], ['L'])
       const drafts = runWeek(event.type as RunEventType, phase, pw, volumes[w], layout.map(([, r]) => r), pacesAt(w), longest > 0 ? longest * 1.1 : Infinity, fitness.aetHr)
       if (layout.some(([, r]) => r === 'L')) longest = Math.max(longest, drafts.get('L')!.distance_km ?? 0)
       for (const [day, role] of layout) push(addDays(monday, day), w + 1, phase, drafts.get(role)!)

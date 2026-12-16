@@ -10,7 +10,7 @@ import { sportGroup } from '../format'
 import { toast } from '../toast'
 import { addDays, localToday } from './dates'
 import { fitnessFrom } from './fitness'
-import { addFridaySwims } from './fridaySwim'
+import { addFridaySwims, moveHardFromFriday } from './fridaySwim'
 import { generateAll } from './multi'
 import { deload, longRunGuard, overloadCheck } from './overload'
 import { swapWorkouts } from './swap'
@@ -166,12 +166,15 @@ export function usePlan(
       // Ältere Pläne: optionales Schwimmen am Freitag nachtragen (neue Pläne haben es schon).
       const swims = maintain ? addFridaySwims(current, ev, today, () => crypto.randomUUID()) : []
       current = [...current, ...swims].sort((a, b) => a.date.localeCompare(b.date))
-      const all = merge(done, filled, tidy, hr, dur, analyzed, safety, undo, swims)
+      // Am Schwimm-Freitag keine harte Laufeinheit: auf einen anderen Tag der Woche legen.
+      const fri = maintain ? moveHardFromFriday(current, today) : []
+      current = current.map((w) => fri.find((c) => c.id === w.id) ?? w).sort((a, b) => a.date.localeCompare(b.date))
+      const all = merge(done, filled, tidy, hr, dur, analyzed, safety, undo, swims, fri)
       if (all.length) await planStore.updateWorkouts(all)
       if (maintain && ev.length) void setState('plan.maintained', { date: today, syncId, afternoon: hour >= 12 } satisfies Maintained)
       const byId = new Map(current.map((w) => [w.id, w]))
       setEvents(ev)
-      setWorkouts([...ws.map((w) => byId.get(w.id) ?? w), ...swims].sort((a, b) => a.date.localeCompare(b.date)))
+      setWorkouts([...ws.map((w) => byId.get(w.id) ?? w), ...swims.map((w) => byId.get(w.id) ?? w)].sort((a, b) => a.date.localeCompare(b.date)))
       setError(null)
     } catch (e) {
       setError(friendly(e))
