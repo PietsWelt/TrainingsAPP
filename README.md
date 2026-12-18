@@ -15,7 +15,8 @@ Garmin Connect ──(python-garminconnect, jede Stunde + Knopf)──► GitHub
 |---|---|
 | `web/` | PWA (Vite, React, Tailwind, Recharts). Ohne Supabase-Werte startet sie im Demo-Modus. |
 | `sync/` | Python-Sync von Garmin nach Supabase, `login.py` für den einmaligen Garmin-Login |
-| `supabase/` | Datenbank-Schema und Edge Function für „Jetzt synchronisieren“ |
+| `supabase/` | Datenbank-Schema und Edge Functions für „Jetzt synchronisieren“ und das Widget |
+| `widget/` | Homescreen-Widget fürs iPhone (Scriptable) |
 | `.github/workflows/` | `sync.yml` (Garmin-Sync), `pages.yml` (App veröffentlichen), `ci.yml` (Tests) |
 
 ## Einrichtung (einmalig, ca. 20 Minuten)
@@ -70,6 +71,24 @@ Pro Sync werden bis zu 6 Läufe der letzten 120 Tage nachgeholt (`FIT_PER_RUN`).
 ### 5. Aufs Handy
 `https://pietswelt.github.io/TrainingsAPP/` öffnen, einloggen, dann
 iPhone: Teilen → „Zum Home-Bildschirm“, Android: Menü → „App installieren“.
+
+### 6. Widget fürs iPhone (optional)
+Zeigt auf dem Homescreen das nächste Workout (heute, oder das nächste, wenn heute erledigt ist),
+die Trainingsbelastung der letzten 7 Tage mit Form, Schlafstunden und HRV der letzten Nacht.
+Ein Widget kann sich nicht in die App einloggen, darum bekommt es einen eigenen Schlüssel, der nur diese Werte lesen kann.
+
+1. Schlüssel erzeugen: im Supabase **SQL Editor** `select encode(extensions.gen_random_bytes(24), 'hex');` ausführen und den Wert kopieren.
+2. Supabase: **Edge Functions → Deploy a new function → via Editor**, Name `widget`, Inhalt aus `supabase/functions/widget/index.ts`.
+   Danach in der Funktion unter **Details** die JWT-Prüfung („Verify JWT“) **ausschalten**, der Schlüssel ersetzt den Login.
+3. Supabase: **Edge Functions → Secrets**: `WIDGET_KEY` = Wert aus Schritt 1.
+4. iPhone: die kostenlose App **Scriptable** installieren. In Safari
+   `https://raw.githubusercontent.com/PietsWelt/TrainingsAPP/main/widget/kadenz-widget.js` öffnen, alles markieren und kopieren.
+   In Scriptable **+** tippen, einfügen und oben `FUNCTION_URL` (`https://xxxx.supabase.co/functions/v1/widget`) und `WIDGET_KEY` eintragen.
+   Einmal ▶ tippen: Die Vorschau zeigt das Widget oder sagt, was fehlt.
+5. Homescreen lange drücken → **+** → **Scriptable** → Größe wählen (mittel passt am besten) → Widget hinzufügen,
+   dann das Widget antippen und unter **Script** das neue Skript wählen. Geht auch auf dem Sperrbildschirm (rechteckig).
+
+iOS aktualisiert Widgets etwa alle 15 bis 30 Minuten. Ohne Netz zeigt das Widget den letzten Stand mit Uhrzeit.
 
 ## Entwicklung
 
